@@ -304,6 +304,13 @@
     #aviso-pedido{display:none;margin:0 0 4px;padding:10px 12px;border-radius:10px;font-size:.68rem;line-height:1.7}
     #aviso-pedido.error{background:#fff1ed;color:#9f402d;border:1px solid #edc9bc}
     #aviso-pedido.ok{background:#edf7e8;color:var(--green);border:1px solid #bad5aa}
+    #aviso-paquete{display:none;position:fixed;top:16px;left:50%;transform:translateX(-50%);width:min(92%,460px);z-index:60;background:#fff;border:2px solid var(--green);border-radius:16px;padding:14px 16px;box-shadow:0 12px 36px rgba(0,62,48,.22);animation:cardIn .25s ease}
+    #aviso-paquete.visible{display:flex;align-items:center;justify-content:space-between;gap:14px}
+    .paquete-info{min-width:0}
+    .paquete-etiqueta{font-size:.64rem;font-weight:700;text-transform:uppercase;letter-spacing:.9px;color:var(--green)}
+    .paquete-codigo{font-size:1.55rem;font-weight:800;font-family:monospace;letter-spacing:1.5px;color:var(--green-dark);line-height:1.2;margin:3px 0}
+    .paquete-detalle{font-size:.7rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .paquete-cerrar{flex-shrink:0;border:1px solid var(--line);background:#f3f6f2;color:var(--ink);border-radius:10px;padding:8px 12px;font-size:.7rem;font-weight:600;cursor:pointer;min-height:38px}
     #vincular-detalle{font-size:.66rem;line-height:1.75;color:var(--ink);background:#f8faf7;border:1px solid var(--line);border-radius:10px;padding:12px;margin:-8px 0 16px}
     #vincular-detalle .serie-linea{color:var(--muted)}
     #vincular-estado{display:none;font-size:.6rem;color:var(--muted);margin:-6px 0 10px}
@@ -415,6 +422,14 @@
   </div>
   <div id="mensaje" role="status" aria-live="polite"></div>
   <div id="aviso-excepciones" role="alert" style="display:none;"></div>
+  <div id="aviso-paquete" role="status" aria-live="polite">
+    <div class="paquete-info">
+      <div class="paquete-etiqueta">Paquete listo · Anotar en guía</div>
+      <div class="paquete-codigo" id="paquete-codigo"></div>
+      <div class="paquete-detalle" id="paquete-detalle"></div>
+    </div>
+    <button type="button" class="paquete-cerrar" onclick="cerrarAvisoPaquete()">Cerrar</button>
+  </div>
 
 <script>
   // ============================================================
@@ -1321,6 +1336,30 @@ function clienteSeleccionado() {
     el.style.display = "none";
   }
 
+  function idCortoPaquete(res) {
+    if (!res) return "";
+    if (res.idCorto) return String(res.idCorto).trim();
+    const prepId = res.id || res.prepId || res.preparacion_id || "";
+    const sufijo = String(prepId).replace(/[^a-zA-Z0-9]/g, "").slice(-4).toUpperCase();
+    return sufijo ? ("PQ-" + sufijo) : "";
+  }
+
+  function mostrarAvisoPaquete(idCorto, cliente, cantidad) {
+    const el = document.getElementById("aviso-paquete");
+    const cod = document.getElementById("paquete-codigo");
+    const det = document.getElementById("paquete-detalle");
+    if (!el || !cod || !det || !idCorto) return;
+    cod.textContent = idCorto;
+    det.textContent = cliente + (cantidad ? (" · " + cantidad + " saca(s)") : "");
+    el.classList.add("visible");
+  }
+
+  function cerrarAvisoPaquete() {
+    const el = document.getElementById("aviso-paquete");
+    if (!el) return;
+    el.classList.remove("visible");
+  }
+
   // ============================================================
   // ENVÍO
   // ============================================================
@@ -1351,6 +1390,7 @@ function clienteSeleccionado() {
     }
 
     enviando = true;
+    cerrarAvisoPaquete();
     document.getElementById("btn-enviar").disabled = true;
     document.getElementById("btn-enviar").textContent = "Registrando...";
 
@@ -1361,7 +1401,9 @@ fetch(API_URL, { method: "POST", body: JSON.stringify(payload) })
       .then(function(res) {
         if (res && res.ok) {
           const excepciones = excepcionesValidas(res);
-          const confirmacion = cliente + ": " + (res.mensaje || (res.cantidad + " sacas preparadas. Entrega pendiente."));
+          const idCorto = idCortoPaquete(res);
+          const confirmacion = cliente + ": " + (res.mensaje || (res.cantidad + " sacas preparadas. Entrega pendiente.")) + (idCorto ? (" · Paquete " + idCorto) : "");
+          if (idCorto) mostrarAvisoPaquete(idCorto, cliente, res.cantidad || series.length);
           if (excepciones.length) {
             // Con excepciones el registro es EXITOSO: se informa el detalle y
             // las sacas afectadas siguen a la vista para conciliar.
