@@ -997,7 +997,6 @@ function clienteSeleccionado() {
       : { facingMode: modo };
     videoConstraints.width = { ideal: 1280 };
     videoConstraints.height = { ideal: 720 };
-    videoConstraints.focusMode = "continuous";
     const config = {
       fps: 15,
       qrbox: function(w, h) { const l = Math.floor(Math.min(w, h) * 0.8); return { width: l, height: l }; },
@@ -1014,6 +1013,7 @@ function clienteSeleccionado() {
       },
       function() {}
     ).then(function() {
+      activarEnfoqueContinuo();
       prepararLinterna();
       cargarListaCamaras(modo);
     }).catch(function(err) {
@@ -1022,13 +1022,44 @@ function clienteSeleccionado() {
         // Algunos celulares rechazan facingMode: probar con la trasera del listado.
         Html5Qrcode.getCameras().then(function(camaras) {
           const trasera = mejorCamaraTrasera(camaras);
-          if (!trasera) throw err;
+          if (!trasera || !trasera.id) throw err;
           arrancarCamara({ deviceId: trasera.id }, false);
         }).catch(function() { falloCamara(err); });
       } else {
         falloCamara(err);
       }
     });
+  }
+
+  function pistaVideoActiva() {
+    try {
+      const video = document.getElementById("reader").querySelector("video");
+      return video && video.srcObject && video.srcObject.getVideoTracks
+        ? video.srcObject.getVideoTracks()[0] : null;
+    } catch (e) { return null; }
+  }
+
+  // Aplica enfoque continuo solo si el navegador/lente lo soporta (iOS Safari no
+  // soporta focusMode y pasarlo en getUserMedia puede interferir en multi-lente).
+  function activarEnfoqueContinuo() {
+    try {
+      const pista = pistaVideoActiva();
+      if (!pista || !pista.getCapabilities || !pista.applyConstraints) return;
+      const caps = pista.getCapabilities();
+      if (caps && Array.isArray(caps.focusMode) && caps.focusMode.indexOf("continuous") !== -1) {
+        pista.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(function() {});
+      }
+    } catch (e) {}
+  }
+
+  function liberarPistasVideo() {
+    try {
+      const video = document.getElementById("reader").querySelector("video");
+      if (video && video.srcObject && video.srcObject.getTracks) {
+        video.srcObject.getTracks().forEach(function(t) { t.stop(); });
+        video.srcObject = null;
+      }
+    } catch (e) {}
   }
 
   function falloCamara(err) {
@@ -1042,8 +1073,15 @@ function clienteSeleccionado() {
 
   // Solo dos opciones: trasera (por defecto) y delantera, por facingMode. No se
   // listan los lentes del celular (el iPhone expone 7 y varios fallan al abrir).
+  // Usa enumerateDevices() en lugar de Html5Qrcode.getCameras() porque getCameras()
+  // abre un getUserMedia({video:true}) paralelo que en iOS interrumpe la cámara trasera.
   function cargarListaCamaras(modo) {
-    Html5Qrcode.getCameras().then(function(camaras) {
+    const listar = (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === "function")
+      ? navigator.mediaDevices.enumerateDevices().then(function(devs) {
+          return (devs || []).filter(function(d) { return d && d.kind === "videoinput"; });
+        })
+      : Html5Qrcode.getCameras();
+    listar.then(function(camaras) {
       if (!camaras || camaras.length < 2) return;
       const select = document.getElementById("cam-select");
       select.innerHTML = '<option value="environment">Cámara trasera</option>'
@@ -1055,7 +1093,11 @@ function clienteSeleccionado() {
 
   function cambiarCamara() {
     const modo = document.getElementById("cam-select").value === "user" ? "user" : "environment";
-    const reiniciar = function() { html5Qr = null; arrancarCamara({ facingMode: modo }, modo === "environment"); };
+    const reiniciar = function() {
+      liberarPistasVideo();
+      html5Qr = null;
+      arrancarCamara({ facingMode: modo }, modo === "environment");
+    };
     if (html5Qr) html5Qr.stop().then(function() { html5Qr.clear(); reiniciar(); }).catch(reiniciar);
     else reiniciar();
   }
@@ -1082,6 +1124,7 @@ function clienteSeleccionado() {
 
   function detenerEscaneo() {
     const cerrar = function() {
+      liberarPistasVideo();
       html5Qr = null;
       document.getElementById("reader").style.display = "none";
     };

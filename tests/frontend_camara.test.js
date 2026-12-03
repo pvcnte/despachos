@@ -77,9 +77,37 @@ function cargar(opciones) {
       },
     };
   };
+  const llamadasGetCameras = [];
   FakeQr.getCameras = function () {
+    llamadasGetCameras.push(true);
     return Promise.resolve(Object.prototype.hasOwnProperty.call(op, 'camaras') ? op.camaras : CAMARAS);
   };
+
+  let pistaVideo = op.pistaVideo || null;
+  const lectorEl = crear('reader');
+  lectorEl.querySelector = function (sel) {
+    if (sel === 'video' && op.conVideo) {
+      return {
+        srcObject: {
+          getVideoTracks: function () { return pistaVideo ? [pistaVideo] : []; },
+          getTracks: function () { return pistaVideo ? [pistaVideo] : []; },
+        },
+      };
+    }
+    return null;
+  };
+  if (op.fallarStop) {
+    FakeQr.prototype.stop = function () { return Promise.reject(new Error('stop failed')); };
+  }
+
+  const nav = {};
+  if (op.enumerateDevices) {
+    const dispositivos = (Object.prototype.hasOwnProperty.call(op, 'camaras') ? op.camaras : CAMARAS)
+      .map(function (c) { return { kind: 'videoinput', deviceId: c.id, label: c.label || '' }; });
+    nav.mediaDevices = {
+      enumerateDevices: function () { return Promise.resolve(dispositivos); },
+    };
+  }
 
   const sandbox = {
     console: console,
@@ -92,7 +120,7 @@ function cargar(opciones) {
     window: {}, setInterval: function () { return 0; }, setTimeout: function () { return 0; },
     fetch: fetch,
     Option: function (t, v) { this.text = t; this.value = v; },
-    navigator: {},
+    navigator: nav,
     localStorage: almacen,
     Html5Qrcode: FakeQr,
     Html5QrcodeSupportedFormats: { QR_CODE: 'QR_CODE' },
@@ -102,7 +130,10 @@ function cargar(opciones) {
   const bloques = html.match(/<script>[\s\S]*?<\/script>/g) || [];
   const codigo = bloques[bloques.length - 1].replace(/^<script>/, '').replace(/<\/script>$/, '');
   vm.runInContext(codigo, sandbox, { filename: 'index.html' });
-  return { ctx: sandbox, dom: crear, llamadas: llamadas, arranques: arranques, almacen: almacen };
+  return {
+    ctx: sandbox, dom: crear, llamadas: llamadas, arranques: arranques,
+    almacen: almacen, llamadasGetCameras: llamadasGetCameras,
+  };
 }
 function leer(ctx, expr) { return vm.runInContext(expr, ctx); }
 const esperar = () => new Promise(function (r) { setTimeout(r, 0); });
@@ -123,46 +154,109 @@ test('arranque: la cámara trasera viaja dentro de videoConstraints', async () =
   assert.strictEqual(vc.facingMode, 'environment',
     'con videoConstraints presente la librería ignora el primer argumento: la trasera debe ir acá');
   assert.strictEqual(vc.deviceId, undefined, 'sin cámara elegida no se fija deviceId');
+  assert.strictEqual(vc.focusMode, undefined,
+    'focusMode en getUserMedia no es compatible con iOS Safari y se aplica solo tras iniciar');
   assert.strictEqual(vc.width.ideal, 1280);
   assert.strictEqual(vc.height.ideal, 720);
   assert.strictEqual(qr.config.fps, 15);
   assert.strictEqual(typeof qr.config.qrbox, 'function', 'el visor sigue proporcional');
 });
 
-test('desplegable: lista las cámaras, marca la trasera y no restaura una frontal guardada', async () => {
-  const c = cargar({ guardada: 'id-frontal' });
+test('desplegable: solo trasera y delantera, marca la trasera aunque haya una frontal guardada', async () => {
+  const c = cargar({ guardada: 'id-frontal', enumerateDevices: true });
   c.ctx.iniciarEscaneo();
   await asentar();
 
   const select = c.dom('cam-select');
   assert.strictEqual(select.style.display, 'block');
-  assert.match(select.innerHTML, /facing back/);
-  assert.match(select.innerHTML, /id-trasera/);
-  assert.strictEqual(select.value, 'id-trasera', 'una elección frontal guardada no vuelve sola');
+  assert.strictEqual(select.innerHTML,
+    '<option value="environment">Cámara trasera</option><option value="user">Cámara delantera</option>',
+    'no se listan los lentes del celular (el iPhone expone 7 y varios fallan)');
+  assert.strictEqual(select.value, 'environment');
+  assert.strictEqual(c.llamadasGetCameras.length, 0,
+    'no llama a Html5Qrcode.getCameras() con la cámara abierta para no interrumpir el stream en iOS');
 });
 
 test('una sola cámara: no muestra el desplegable ni falla', async () => {
-  const c = cargar({ camaras: [{ id: 'unica', label: 'camera2 0, facing back' }] });
+  const c = cargar({ camaras: [{ id: 'unica', label: 'camera2 0, facing back' }], enumerateDevices: true });
   c.ctx.iniciarEscaneo();
   await asentar();
   assert.notStrictEqual(c.dom('cam-select').style.display, 'block');
 });
 
-test('cambio de cámara: el deviceId llega a videoConstraints y queda guardado', async () => {
-  const c = cargar();
+test('cambio de cámara: delantera y vuelta a trasera por facingMode dentro de videoConstraints', async () => {
+  const c = cargar({ enumerateDevices: true });
   c.ctx.iniciarEscaneo();
   await asentar();
 
-  c.dom('cam-select').value = 'id-frontal';
+  c.dom('cam-select').value = 'user';
   c.ctx.cambiarCamara();
   await asentar();
-
-  const qr = c.arranques[c.arranques.length - 1];
+  let qr = c.arranques[c.arranques.length - 1];
   assert.strictEqual(c.arranques.length, 2, 'reinició el lector una vez');
-  assert.strictEqual(qr.camara, 'id-frontal');
-  assert.strictEqual(qr.config.videoConstraints.deviceId, 'id-frontal',
-    'el deviceId ignorado en el primer argumento es el que no cambiaba la cámara');
-  assert.strictEqual(c.almacen.getItem('camaraDespachos'), 'id-frontal');
+  assert.strictEqual(qr.camara.facingMode, 'user');
+  assert.strictEqual(qr.config.videoConstraints.facingMode, 'user');
+  assert.strictEqual(qr.config.videoConstraints.deviceId, undefined);
+  assert.strictEqual(c.dom('cam-select').value, 'user');
+
+  c.dom('cam-select').value = 'environment';
+  c.ctx.cambiarCamara();
+  await asentar();
+  qr = c.arranques[c.arranques.length - 1];
+  assert.strictEqual(qr.config.videoConstraints.facingMode, 'environment');
+  assert.strictEqual(c.dom('cam-select').value, 'environment');
+});
+
+test('enfoque continuo: se aplica solo si la pista lo soporta y se omite en iOS sin focusMode', async () => {
+  const aplicadasAndroid = [];
+  const cAndroid = cargar({
+    conVideo: true,
+    enumerateDevices: true,
+    pistaVideo: {
+      getCapabilities: function () { return { focusMode: ['continuous', 'manual'] }; },
+      applyConstraints: function (c) { aplicadasAndroid.push(c); return Promise.resolve(); },
+      stop: function () { },
+    },
+  });
+  cAndroid.ctx.iniciarEscaneo();
+  await asentar();
+  assert.strictEqual(aplicadasAndroid.length, 1);
+  assert.strictEqual(aplicadasAndroid[0].advanced[0].focusMode, 'continuous');
+
+  const aplicadasIos = [];
+  const cIos = cargar({
+    conVideo: true,
+    enumerateDevices: true,
+    pistaVideo: {
+      getCapabilities: function () { return {}; },
+      applyConstraints: function (c) { aplicadasIos.push(c); return Promise.resolve(); },
+      stop: function () { },
+    },
+  });
+  cIos.ctx.iniciarEscaneo();
+  await asentar();
+  assert.strictEqual(aplicadasIos.length, 0);
+});
+
+test('cambio de cámara: si stop() falla igual detiene pistas activas antes de reabrir', async () => {
+  let detenidas = 0;
+  const c = cargar({
+    conVideo: true,
+    fallarStop: true,
+    enumerateDevices: true,
+    pistaVideo: {
+      getCapabilities: function () { return {}; },
+      applyConstraints: function () { return Promise.resolve(); },
+      stop: function () { detenidas++; },
+    },
+  });
+  c.ctx.iniciarEscaneo();
+  await asentar();
+  c.dom('cam-select').value = 'user';
+  c.ctx.cambiarCamara();
+  await asentar();
+  assert.strictEqual(detenidas, 1, 'detuvo la pista residual antes de abrir la siguiente cámara');
+  assert.strictEqual(c.arranques.length, 2);
 });
 
 test('reintento: cae en la trasera del listado, no en la última cámara', async () => {
