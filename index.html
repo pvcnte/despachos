@@ -598,7 +598,8 @@ function clienteSeleccionado() {
   // ============================================================
   // STOCK (se carga completo y se filtra/busca en el cliente)
   // ============================================================
-  function cargarStock() {
+  function cargarStock(intento) {
+    const n = Number(intento) || 0;
     fetch(API_URL + "?action=stock&pcr=TODOS&token=" + encodeURIComponent(TOKEN))
       .then(r => r.json())
       .then(function(data) {
@@ -617,8 +618,12 @@ function clienteSeleccionado() {
         cargarPreparadas();
       })
       .catch(function(err) {
+        if (n < 2) {
+          setTimeout(function() { cargarStock(n + 1); }, 1500 * (n + 1));
+          return;
+        }
         document.getElementById("lista-series").innerHTML =
-          '<div class="empty">Error al cargar el stock: ' + err.message + '</div>';
+          '<div class="empty" style="color:#b91c1c;background:#fef2f2;padding:12px;border-radius:8px;border:1px solid #fecaca;">Error de conexión al cargar el stock (' + err.message + '). Puedes escanear o digitar series manualmente igualmente.<br><button type="button" onclick="cargarStock(0)" style="margin-top:8px;padding:6px 12px;border-radius:6px;border:1px solid #b91c1c;background:#fff;color:#b91c1c;font-weight:700;cursor:pointer;">Reintentar carga</button></div>';
       });
   }
 
