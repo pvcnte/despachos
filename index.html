@@ -454,6 +454,7 @@
   let modoPreparacion = "cliente";
   let clientesMaestro = [];
   let enviando = false;         // un solo POST en vuelo por confirmación
+  let estadoCargaStock = "cargando"; // cargando | ok | error
 
   // ============================================================
   // CONDICIÓN POR SACA Y SALDO DEL PEDIDO
@@ -575,6 +576,7 @@ function clienteSeleccionado() {
   function iniciarApp() {
     cargarLogo();
     cargarStock();
+    cargarFrescura();
     cargarPreparadas();
     cargarClientes();
     setInterval(cargarStock, 120000); // refresco cada 2 min: se ven pronto los cambios que otros hacen en la hoja
@@ -600,10 +602,12 @@ function clienteSeleccionado() {
   // ============================================================
   function cargarStock(intento) {
     const n = Number(intento) || 0;
+    if (n === 0) estadoCargaStock = "cargando";
     fetch(API_URL + "?action=stock&pcr=TODOS&token=" + encodeURIComponent(TOKEN))
       .then(r => r.json())
       .then(function(data) {
         if(!Array.isArray(data))throw new Error(data.error||'No se pudo validar el stock');
+        estadoCargaStock = "ok";
         todoStock = data;
         // Quita de la selección las series que ya no están en stock (despachadas)
         const enStock = {};
@@ -622,6 +626,7 @@ function clienteSeleccionado() {
           setTimeout(function() { cargarStock(n + 1); }, 1500 * (n + 1));
           return;
         }
+        estadoCargaStock = "error";
         document.getElementById("lista-series").innerHTML =
           '<div class="empty" style="color:#b91c1c;background:#fef2f2;padding:12px;border-radius:8px;border:1px solid #fecaca;">Error de conexión al cargar el stock (' + err.message + '). Puedes escanear o digitar series manualmente igualmente.<br><button type="button" onclick="cargarStock(0)" style="margin-top:8px;padding:6px 12px;border-radius:6px;border:1px solid #b91c1c;background:#fff;color:#b91c1c;font-weight:700;cursor:pointer;">Reintentar carga</button></div>';
       });
@@ -753,6 +758,11 @@ function clienteSeleccionado() {
     const p = null; // QR: sin pedido del planificador
 
     if (!items.length && !prepItems.length) {
+      if (estadoCargaStock === "error") return;
+      if (estadoCargaStock === "cargando") {
+        lista.innerHTML = '<div class="loading">Cargando stock...</div>';
+        return;
+      }
       lista.innerHTML = '<div class="empty">No hay series que coincidan con el filtro o búsqueda.</div>';
       return;
     }
